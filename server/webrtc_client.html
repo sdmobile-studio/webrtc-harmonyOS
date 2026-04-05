@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC Client - 查看鸿蒙推流</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 28px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .config-section {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        .input-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 600;
+            color: #333;
+        }
+
+        input {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        button {
+            flex: 1;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-danger {
+            background: #e53e3e;
+            color: white;
+        }
+
+        .btn-danger:hover:not(:disabled) {
+            background: #c53030;
+        }
+
+        .btn-secondary {
+            background: #718096;
+            color: white;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .status {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 15px;
+            margin-bottom: 20px;
+            border-radius: 5px;
+        }
+
+        .status.connected {
+            background: #d4edda;
+            border-color: #28a745;
+        }
+
+        .status.error {
+            background: #f8d7da;
+            border-color: #dc3545;
+        }
+
+        .video-section {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-top: 20px;
+        }
+
+        .video-container {
+            background: #000;
+            border-radius: 10px;
+            overflow: hidden;
+            aspect-ratio: 16/9;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .video-label {
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 10px;
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            border-radius: 5px;
+            font-size: 12px;
+        }
+
+        .peer-list {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+
+        .peer-item {
+            background: white;
+            padding: 10px;
+            margin-bottom: 10px;
+            border-radius: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .peer-info {
+            flex: 1;
+        }
+
+        .peer-name {
+            font-weight: 600;
+            color: #333;
+        }
+
+        .peer-id {
+            font-size: 12px;
+            color: #666;
+        }
+
+        .log-section {
+            background: #1a1a1a;
+            color: #00ff00;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 20px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 WebRTC Client</h1>
+        <p class="subtitle">查看鸿蒙设备推送的视频流</p>
+
+        <div class="config-section">
+            <h3 style="margin-bottom: 15px;">服务器配置</h3>
+            <div class="input-group">
+                <label>服务器地址</label>
+                <input type="text" id="serverUrl" value="localhost" placeholder="例如: localhost 或 192.168.1.100">
+            </div>
+            <div class="input-group">
+                <label>端口</label>
+                <input type="number" id="serverPort" value="8888">
+            </div>
+            <div class="input-group">
+                <label>客户端名称</label>
+                <input type="text" id="clientName" value="WebClient" placeholder="给你的客户端起个名字">
+            </div>
+
+            <div class="button-group">
+                <button class="btn-primary" id="connectBtn" onclick="connectToServer()">连接服务器</button>
+                <button class="btn-secondary" id="disconnectBtn" onclick="disconnectFromServer()" disabled>断开连接</button>
+            </div>
+        </div>
+
+        <div id="status" class="status">
+            未连接到服务器
+        </div>
+
+        <div id="peerListSection" class="peer-list hidden">
+            <h3 style="margin-bottom: 15px;">可用的 Peers</h3>
+            <div id="peerList"></div>
+        </div>
+
+        <div class="video-section">
+            <div class="video-container" style="position: relative;">
+                <video id="localVideo" autoplay playsinline muted></video>
+                <div class="video-label">本地视频</div>
+            </div>
+            <div class="video-container" style="position: relative;">
+                <video id="remoteVideo" autoplay playsinline></video>
+                <div class="video-label">远程视频</div>
+            </div>
+        </div>
+
+        <div class="log-section" id="logSection">
+            <div>日志输出区域...</div>
+        </div>
+    </div>
+
+    <script>
+        let peerConnection = null;
+        let localStream = null;
+        let serverUrl = '';
+        let serverPort = 0;
+        let clientName = '';
+        let myPeerId = -1;
+        let targetPeerId = -1;
+        let connectedPeers = new Map();
+        let remoteStream = new MediaStream();
+
+        const config = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' }
+            ]
+        };
+
+        function log(message) {
+            const logSection = document.getElementById('logSection');
+            const timestamp = new Date().toLocaleTimeString();
+            logSection.innerHTML += `<div>[${timestamp}] ${message}</div>`;
+            logSection.scrollTop = logSection.scrollHeight;
+            console.log(message);
+        }
+
+        function updateStatus(message, type = '') {
+            const statusDiv = document.getElementById('status');
+            statusDiv.textContent = message;
+            statusDiv.className = 'status ' + type;
+        }
+
+        async function connectToServer() {
+            serverUrl = document.getElementById('serverUrl').value;
+            serverPort = document.getElementById('serverPort').value;
+            clientName = document.getElementById('clientName').value;
+
+            if (!serverUrl || !serverPort || !clientName) {
+                updateStatus('请填写所有配置项', 'error');
+                return;
+            }
+
+            const connectBtn = document.getElementById('connectBtn');
+            connectBtn.disabled = true;
+            connectBtn.textContent = '连接中...';
+
+            try {
+                const fullUrl = `http://${serverUrl}:${serverPort}/sign_in?${encodeURIComponent(clientName)}`;
+                log(`正在连接到: ${fullUrl}`);
+
+                // Sign in
+                const signInResponse = await fetch(fullUrl);
+
+                log(`响应状态: ${signInResponse.status} ${signInResponse.statusText}`);
+
+                if (signInResponse.ok) {
+                    const responseText = await signInResponse.text();
+                    log(`响应内容 (${responseText.length} 字节):`);
+                    log(responseText.substring(0, 500));
+
+                    // 解析 peer ID - 从响应头获取
+                    const pragmaHeader = signInResponse.headers.get('Pragma');
+                    if (pragmaHeader) {
+                        myPeerId = parseInt(pragmaHeader);
+                        log(`✅ 我的 Peer ID: ${myPeerId}`);
+                    } else {
+                        log('⚠️  未找到 Pragma header');
+                    }
+
+                    // 解析现有 peers - responseText 就是 peer 列表
+                    log(`Peer 列表:\n${responseText}`);
+                    parsePeerList(responseText);
+
+                    updateStatus('✅ 已连接到服务器', 'connected');
+                    document.getElementById('connectBtn').disabled = true;
+                    document.getElementById('connectBtn').textContent = '已连接';
+                    document.getElementById('disconnectBtn').disabled = false;
+                    document.getElementById('peerListSection').classList.remove('hidden');
+
+                    // 启动本地视频
+                    await startLocalVideo();
+
+                    // 开始等待消息
+                    waitForMessages();
+                } else {
+                    const errorText = await signInResponse.text();
+                    updateStatus(`❌ 连接失败 (${signInResponse.status})`, 'error');
+                    log(`❌ 登录失败: ${signInResponse.status} ${signInResponse.statusText}`);
+                    log(`错误详情: ${errorText}`);
+                    connectBtn.disabled = false;
+                    connectBtn.textContent = '连接服务器';
+                }
+            } catch (error) {
+                updateStatus('❌ 连接错误: ' + error.message, 'error');
+                log('❌ 错误: ' + error.message);
+                log('详细错误: ' + JSON.stringify(error));
+                connectBtn.disabled = false;
+                connectBtn.textContent = '连接服务器';
+            }
+        }
+
+        async function startLocalVideo() {
+            try {
+                log('启动本地摄像头...');
+
+                const constraints = {
+                    video: {
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: true
+                };
+
+                localStream = await navigator.mediaDevices.getUserMedia(constraints);
+                document.getElementById('localVideo').srcObject = localStream;
+                log('本地视频已启动');
+            } catch (error) {
+                log('无法访问摄像头: ' + error.message);
+                // 即使没有摄像头也继续
+            }
+        }
+
+        function parsePeerList(peerList) {
+            const lines = peerList.split('\n');
+            connectedPeers.clear();
+
+            lines.forEach(line => {
+                if (line.trim()) {
+                    const parts = line.split(',');
+                    if (parts.length >= 2) {
+                        const name = parts[0];
+                        const id = parseInt(parts[1]);
+                        const connected = parts.length >= 3 ? parts[2] === '1' : true;
+
+                        if (id !== myPeerId && connected) {
+                            connectedPeers.set(id, name);
+                            log(`发现 Peer: ${name} (ID: ${id})`);
+                        }
+                    }
+                }
+            });
+
+            updatePeerListUI();
+        }
+
+        function updatePeerListUI() {
+            const peerListDiv = document.getElementById('peerList');
+
+            if (connectedPeers.size === 0) {
+                peerListDiv.innerHTML = '<p style="color: #666;">暂无其他 peers</p>';
+                return;
+            }
+
+            let html = '';
+            connectedPeers.forEach((name, id) => {
+                html += `
+                    <div class="peer-item">
+                        <div class="peer-info">
+                            <div class="peer-name">${name}</div>
+                            <div class="peer-id">ID: ${id}</div>
+                        </div>
+                        <button class="btn-primary" onclick="connectToPeer(${id})" ${targetPeerId !== -1 ? 'disabled' : ''}>
+                            ${targetPeerId === id ? '已连接' : '连接'}
+                        </button>
+                    </div>
+                `;
+            });
+
+            peerListDiv.innerHTML = html;
+        }
+
+        async function connectToPeer(peerId) {
+            if (targetPeerId !== -1) {
+                log('已经连接到一个 peer');
+                return;
+            }
+
+            targetPeerId = peerId;
+            log(`开始连接到 Peer ${peerId}...`);
+
+            try {
+                // 创建 PeerConnection
+                peerConnection = new RTCPeerConnection(config);
+                remoteStream = new MediaStream();
+                document.getElementById('remoteVideo').srcObject = remoteStream;
+
+                // 添加本地流
+                if (localStream) {
+                    localStream.getTracks().forEach(track => {
+                        peerConnection.addTrack(track, localStream);
+                    });
+                }
+
+                // ICE candidate
+                peerConnection.onicecandidate = (event) => {
+                    if (event.candidate) {
+                        sendCandidateToPeer(peerId, event.candidate);
+                    }
+                };
+
+                // 接收远程流
+                peerConnection.ontrack = (event) => {
+                    log(`接收到远程 ${event.track.kind} 轨道`);
+
+                    const track = event.track;
+                    const hasTrack = remoteStream.getTracks().some(existingTrack => existingTrack.id === track.id);
+                    if (!hasTrack) {
+                        remoteStream.addTrack(track);
+                    }
+
+                    if (event.streams && event.streams.length > 0) {
+                        event.streams[0].getTracks().forEach(streamTrack => {
+                            const alreadyAdded = remoteStream.getTracks().some(existingTrack => existingTrack.id === streamTrack.id);
+                            if (!alreadyAdded) {
+                                remoteStream.addTrack(streamTrack);
+                            }
+                        });
+                    }
+
+                    document.getElementById('remoteVideo').srcObject = remoteStream;
+                };
+
+                // 连接状态变化
+                peerConnection.onconnectionstatechange = () => {
+                    log(`连接状态: ${peerConnection.connectionState}`);
+                    if (peerConnection.connectionState === 'connected') {
+                        updateStatus(`已连接到 Peer ${peerId}`, 'connected');
+                    } else if (peerConnection.connectionState === 'disconnected') {
+                        updateStatus('与 Peer 断开连接', 'error');
+                        targetPeerId = -1;
+                        updatePeerListUI();
+                    }
+                };
+
+                // 创建 Offer
+                const offer = await peerConnection.createOffer();
+                await peerConnection.setLocalDescription(offer);
+
+                // 发送 Offer
+                await sendMessageToPeer(peerId, JSON.stringify({
+                    type: 'offer',
+                    sdp: offer.sdp
+                }));
+
+                log('Offer 已发送');
+                updatePeerListUI();
+
+            } catch (error) {
+                log('连接 Peer 失败: ' + error.message);
+                targetPeerId = -1;
+            }
+        }
+
+        async function sendMessageToPeer(peerId, message) {
+            try {
+                await fetch(`http://${serverUrl}:${serverPort}/message?peer_id=${myPeerId}&to=${peerId}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'text/plain',
+                        'Content-Length': message.length.toString()
+                    },
+                    body: message
+                });
+            } catch (error) {
+                log('发送消息失败: ' + error.message);
+            }
+        }
+
+        async function sendCandidateToPeer(peerId, candidate) {
+            const message = JSON.stringify({
+                candidate: candidate.candidate,
+                sdpMid: candidate.sdpMid,
+                sdpMLineIndex: candidate.sdpMLineIndex
+            });
+            await sendMessageToPeer(peerId, message);
+        }
+
+        async function waitForMessages() {
+            try {
+                const response = await fetch(`http://${serverUrl}:${serverPort}/wait?peer_id=${myPeerId}`);
+
+                if (response.ok) {
+                    const responseText = await response.text();
+
+                    // 解析 peer ID - 从响应头获取
+                    const pragmaHeader = response.headers.get('Pragma');
+                    if (!pragmaHeader) {
+                        setTimeout(waitForMessages, 1000);
+                        return;
+                    }
+
+                    const peerId = parseInt(pragmaHeader);
+
+                    if (peerId === myPeerId) {
+                        // Peer 列表更新 - responseText 就是 peer 列表
+                        parsePeerList(responseText);
+                    } else {
+                        // 收到其他 peer 的消息
+                        await handlePeerMessage(peerId, responseText);
+                    }
+                }
+
+                setTimeout(waitForMessages, 1000);
+            } catch (error) {
+                log('等待消息错误: ' + error.message);
+                setTimeout(waitForMessages, 1000);
+            }
+        }
+
+        async function handlePeerMessage(peerId, message) {
+            log(`收到来自 Peer ${peerId} 的消息`);
+
+            if (message === 'BYE') {
+                log(`Peer ${peerId} 挂断了`);
+                if (peerConnection) {
+                    peerConnection.close();
+                    peerConnection = null;
+                }
+                targetPeerId = -1;
+                document.getElementById('remoteVideo').srcObject = null;
+                updatePeerListUI();
+                return;
+            }
+
+            try {
+                const data = JSON.parse(message);
+
+                if (data.type === 'offer' && data.sdp) {
+                    log('收到 SDP Offer');
+
+                    if (!peerConnection) {
+                        peerConnection = new RTCPeerConnection(config);
+                        remoteStream = new MediaStream();
+                        document.getElementById('remoteVideo').srcObject = remoteStream;
+
+                        if (localStream) {
+                            localStream.getTracks().forEach(track => {
+                                peerConnection.addTrack(track, localStream);
+                            });
+                        }
+
+                        peerConnection.onicecandidate = (event) => {
+                            if (event.candidate) {
+                                sendCandidateToPeer(peerId, event.candidate);
+                            }
+                        };
+
+                        peerConnection.ontrack = (event) => {
+                            log(`接收到远程 ${event.track.kind} 轨道`);
+
+                            const track = event.track;
+                            const hasTrack = remoteStream.getTracks().some(existingTrack => existingTrack.id === track.id);
+                            if (!hasTrack) {
+                                remoteStream.addTrack(track);
+                            }
+
+                            if (event.streams && event.streams.length > 0) {
+                                event.streams[0].getTracks().forEach(streamTrack => {
+                                    const alreadyAdded = remoteStream.getTracks().some(existingTrack => existingTrack.id === streamTrack.id);
+                                    if (!alreadyAdded) {
+                                        remoteStream.addTrack(streamTrack);
+                                    }
+                                });
+                            }
+
+                            document.getElementById('remoteVideo').srcObject = remoteStream;
+                        };
+
+                        peerConnection.onconnectionstatechange = () => {
+                            log(`连接状态: ${peerConnection.connectionState}`);
+                        };
+                    }
+
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(data));
+                    const answer = await peerConnection.createAnswer();
+                    await peerConnection.setLocalDescription(answer);
+
+                    await sendMessageToPeer(peerId, JSON.stringify({
+                        type: 'answer',
+                        sdp: answer.sdp
+                    }));
+
+                    log('Answer 已发送');
+                } else if (data.type === 'answer' && data.sdp) {
+                    log('收到 SDP Answer');
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription(data));
+                } else if (data.candidate) {
+                    log('收到 ICE Candidate');
+                    await peerConnection.addIceCandidate(new RTCIceCandidate(data));
+                }
+            } catch (error) {
+                log('处理消息失败: ' + error.message);
+            }
+        }
+
+        async function disconnectFromServer() {
+            if (myPeerId !== -1) {
+                try {
+                    await fetch(`http://${serverUrl}:${serverPort}/sign_out?peer_id=${myPeerId}`);
+                } catch (error) {
+                    log('登出失败: ' + error.message);
+                }
+            }
+
+            if (peerConnection) {
+                peerConnection.close();
+                peerConnection = null;
+            }
+
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+
+            document.getElementById('localVideo').srcObject = null;
+            document.getElementById('remoteVideo').srcObject = null;
+            remoteStream = new MediaStream();
+
+            myPeerId = -1;
+            targetPeerId = -1;
+            connectedPeers.clear();
+
+            updateStatus('已断开连接');
+            document.getElementById('connectBtn').disabled = false;
+            document.getElementById('disconnectBtn').disabled = true;
+            document.getElementById('peerListSection').classList.add('hidden');
+            document.getElementById('peerList').innerHTML = '';
+        }
+    </script>
+</body>
+</html>
