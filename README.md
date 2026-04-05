@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![HarmonyOS](https://img.shields.io/badge/HarmonyOS-4.1.0%2B-orange.svg)](https://developer.harmonyos.com/)
 [![Status](https://img.shields.io/badge/status-trial%20version-orange.svg)](https://sdnetwork.com)
-[**中文文档**](README.md) | [**English**](README_EN.md)
+[**中文文档**](README.md) 
 
 ## ⚠️ 重要声明
 
@@ -31,20 +31,13 @@
 
 - ✅ **双向音视频通话** - 支持发送和接收音视频流
 - ✅ **推拉分离架构** - `WebRTCPusher` 和 `WebRTCPuller` 独立管理
+- ✅ **信令层解耦** - SDK 不包含信令实现，接入方可自由选择信令方式
 - ✅ **本地预览** - 支持摄像头本地预览，无需连接即可使用
 - ✅ **跨平台互通** - 与浏览器、Android、iOS、Web等标准 WebRTC 客户端互通
 - ✅ **灵活控制** - 支持暂停/恢复视频、静音/取消静音音频
 - ✅ **设备管理** - 支持前后摄像头切换、听筒/扬声器切换
 - ✅ **屏幕旋转** - 自动适配横竖屏切换，保持画面方向正确
 - ✅ **自定义分辨率** - 支持任意分辨率和帧率配置，满足不同场景需求
-
-### 应用场景
-
-- 📱 **在线教育** - 一对一在线辅导、小班课
-- 🎮 **游戏语音** - 实时语音通话、游戏组队
-- 💼 **远程会议** - 视频会议、远程协作
-- 👥 **社交直播** - 视频聊天、连麦互动
-- 🏥 **远程医疗** - 在线问诊、远程诊断
 
 ---
 
@@ -88,7 +81,6 @@ cd webrtc_harmonyos
 
 #### 3. 运行应用
 - 点击工具栏的 ▶️ 运行按钮
-- 或使用快捷键：`Shift + F10` (Mac: `Control + R`)
 
 ### 连麦步骤
 
@@ -103,7 +95,7 @@ cd webrtc_harmonyos
    - 输入服务器地址：`127.0.0.1`
    - 输入端口：`8888`
    - 输入客户端名称：`Browser_Client`
-   - 点击 "Sign in" 按钮
+   - 点击 "连接" 按钮
 
 3. **等待鸿蒙端连接**
 
@@ -124,8 +116,8 @@ cd webrtc_harmonyos
    - 点击 "Connect" 按钮
 
 4. **选择 Peer**
-   - 在 "Available Peers" 列表中会显示浏览器端
-   - 点击 "Connect to Browser_Client (0)" 连接浏览器
+   - 在 "可用的 Peers" 列表中会显示浏览器端
+   - 点击 "连接"
 
 5. **开始连麦**
    - 连接成功后：
@@ -152,6 +144,8 @@ cd webrtc_harmonyos
 ## 📦 API 文档
 
 ### WebRTCPusher
+
+本地推流管理，负责摄像头和麦克风的采集、编码和推送。
 
 ```typescript
 import { WebRTCPusher } from '@sdnetwork/ohrtc'
@@ -196,27 +190,31 @@ await pusher.cleanup()
 
 ### WebRTCPuller
 
+远端拉流管理，负责接收和渲染远端音视频流。
+
 ```typescript
 import { WebRTCPuller, WebRTCPullerConfig } from '@sdnetwork/ohrtc'
 
 // 创建 Puller
 const puller = new WebRTCPuller(componentController)
 
-// 配置连接参数
-const config: WebRTCPullerConfig = {
-  serverUrl: '192.168.x.x',
-  serverPort: 8888,
-  clientName: 'HarmonyOS_Client'
-}
+// 初始化
+const config: WebRTCPullerConfig = {}
+await puller.initialize(config)
 
-// 开始连接
-await puller.startPull(config)
+// 处理收到的 SDP offer
+const sdpAnswer = await puller.handleOffer(sdpOffer)
+// 通过信令发送 sdpAnswer 给对方
 
-// 选择 Peer
-await puller.selectPeer(peerId)
+// 处理收到的 SDP answer
+await puller.handleAnswer(sdpAnswer)
 
-// 断开 Peer
-await puller.selectPeer(-1)
+// 处理收到的 ICE candidate
+await puller.handleICECandidate(candidate, sdpMid, sdpMLineIndex)
+
+// 创建 SDP offer（主动连接）
+const sdpOffer = await puller.createOffer()
+// 通过信令发送 sdpOffer 给对方
 
 // 暂停远端视频
 puller.pause()
@@ -240,14 +238,21 @@ await puller.destroy()
 ### 事件监听
 
 ```typescript
-// 监听连接事件
+// 监听 Puller 事件
 puller.on(WebRTCPullEvent.Start, () => {
   console.log('Connected to server')
 })
 
-puller.on(WebRTCPullEvent.PeerListUpdated, () => {
-  const peers = puller.getPeers()
-  console.log('Peers:', peers)
+puller.on(WebRTCPullEvent.RemoteTrackReceived, (data) => {
+  if (data.type === 'ice-candidate') {
+    // 收到本地生成的 ICE candidate，需要通过信令发送
+    const message = JSON.stringify({
+      candidate: data.candidate,
+      sdpMid: data.sdpMid,
+      sdpMLineIndex: data.sdpMLineIndex
+    })
+    signaling.sendMessageToPeer(peerId, message)
+  }
 })
 
 puller.on(WebRTCPullEvent.Disconnected, () => {
@@ -257,6 +262,99 @@ puller.on(WebRTCPullEvent.Disconnected, () => {
 puller.on(WebRTCPullEvent.Failed, (error: WebRTCError) => {
   console.error('Connection failed:', error.message)
 })
+```
+
+---
+
+## 🔧 接入指南
+
+### 实现信令层
+
+OHRTC SDK 不包含信令实现，需要接入方自己实现信令层。
+
+#### 1. 实现信令接口
+
+```typescript
+import { IWebRTCSignaling, ISignalingEvents } from '@sdnetwork/ohrtc'
+
+class MySignaling implements IWebRTCSignaling {
+  connect(serverUrl: string, port: number, clientName: string, events: ISignalingEvents): void {
+    // 连接到信令服务器
+    // 连接成功后调用 events.onSignedIn()
+    // 收到 peer 消息后调用 events.onMessageFromPeer(peerId, message)
+  }
+
+  sendMessageToPeer(peerId: number, message: string): Promise<boolean> {
+    // 发送 SDP offer/answer 或 ICE candidate 给指定 peer
+    return Promise.resolve(true)
+  }
+
+  sendHangUp(peerId: number): Promise<boolean> {
+    return this.sendMessageToPeer(peerId, "BYE")
+  }
+
+  getPeers(): Map<number, string> {
+    // 返回当前在线的 peer 列表
+    return new Map()
+  }
+
+  getMyPeerId(): number {
+    return this.myPeerId
+  }
+
+  isConnected(): boolean {
+    return true
+  }
+
+  disconnect(): void {
+    // 断开连接
+  }
+
+  destroy(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+```
+
+#### 2. 处理信令消息
+
+```typescript
+// 监听信令消息
+signaling.on('message', async (peerId: number, message: string) => {
+  const data = JSON.parse(message)
+
+  // 处理 offer
+  if (data.type === 'offer') {
+    const sdpAnswer = await puller.handleOffer(data.sdp)
+    if (sdpAnswer) {
+      const answerMessage = JSON.stringify({ type: 'answer', sdp: sdpAnswer })
+      await signaling.sendMessageToPeer(peerId, answerMessage)
+    }
+  }
+  // 处理 answer
+  else if (data.type === 'answer') {
+    await puller.handleAnswer(data.sdp)
+  }
+  // 处理 ICE candidate
+  else if (data.candidate) {
+    await puller.handleICECandidate(
+      data.candidate,
+      data.sdpMid,
+      data.sdpMLineIndex
+    )
+  }
+})
+```
+
+#### 3. 主动发起连接
+
+```typescript
+// 选择 peer 时创建 offer
+const sdpOffer = await puller.createOffer()
+if (sdpOffer) {
+  const offerMessage = JSON.stringify({ type: 'offer', sdp: sdpOffer })
+  await signaling.sendMessageToPeer(peerId, offerMessage)
+}
 ```
 
 ---
@@ -277,11 +375,7 @@ const setting = WebRTCSetting.Builder()
 
 ```typescript
 const config: WebRTCPullerConfig = {
-  serverUrl: '192.168.x.x',     // 信令服务器地址
-  serverPort: 8888,                 // 信令服务器端口
-  clientName: 'HarmonyOS_Client',   // 客户端名称
-  targetPeerId: 0,                  // 目标 Peer ID（可选）
-  setting: setting                  // WebRTC 设置（可选）
+  setting: setting          // WebRTC 设置（可选）
 }
 ```
 
@@ -305,22 +399,6 @@ const setting = WebRTCSetting.Builder()
 
 // 应用到 Pusher
 const pusher = new WebRTCPusher(connection, setting)
-```
-
-
-### 动态调整策略
-
-```typescript
-// 根据网络类型自动选择
-function getOptimalSetting(networkType: string): WebRTCSetting {
-  if (networkType === 'wifi') {
-    return WebRTCSetting.Builder().setWidth(1920).setHeight(1080).setFps(30).build()
-  } else if (networkType === '4g') {
-    return WebRTCSetting.Builder().setWidth(1280).setHeight(720).setFps(30).build()
-  } else {
-    return WebRTCSetting.Builder().setWidth(640).setHeight(480).setFps(15).build()
-  }
-}
 ```
 
 ### 性能建议
@@ -362,7 +440,7 @@ OHRTC SDK 提供了完善的屏幕旋转支持，当设备方向改变时，视�
 **实现原理：**
 
 ```typescript
-// 在 WebRTCConnectPage 中监听屏幕方向变化
+// 在页面中监听屏幕方向变化
 display.on("change", this.displayChangeCallback)
 
 // 屏幕旋转时更新采集方向
@@ -378,16 +456,6 @@ displayChangeCallback = () => {
 - `2` - 倒置（Reverse Portrait，180度）
 - `3` - 横屏（Landscape，逆时针90度）
 
-**使用方式：**
-- ✅ **自动适配** - 应用会自动监听系统方向变化并调整
-- ✅ **手动切换** - 用户旋转设备时视频自动适配
-- ✅ **远端同步** - 远端会收到正确方向的视频流
-
-**应用场景：**
-- 📱 **教育直播** - 老师可以横屏/竖屏自由切换
-- 🎮 **游戏直播** - 根据游戏画面方向自动调整
-- 📺 **视频会议** - 支持手机、平板不同方向的接入
-
 ---
 
 ## 🏗️ 项目架构
@@ -401,7 +469,7 @@ webrtc_harmonyos/
 │   │   ├── WebRTCPusher.ets          # 推流管理（本地音视频）
 │   │   ├── WebRTCPuller.ets          # 拉流管理（远端音视频）
 │   │   ├── WebRTCConnection.ts        # WebRTC 连接管理
-│   │   ├── WebRTCHTTPSignaling.ts     # HTTP 信令通道
+│   │   ├── IWebRTCSignaling.ts        # 信令接口定义
 │   │   ├── WebRTCComponentController.ets # 视频组件控制器
 │   │   ├── WebRTCAudioManager.ts      # 音频设备管理
 │   │   ├── WebRTCSetting.ts           # 配置管理
@@ -410,8 +478,11 @@ webrtc_harmonyos/
 │   └── Index.ets              # SDK 导出接口
 │
 ├── entry/                    # 应用模块（示例应用）
-│   └── src/main/ets/pages/
-│       └── WebRTCConnectPage.ets      # 连麦页面
+│   └── src/main/ets/
+│       ├── pages/
+│       │   └── WebRTCConnectPage.ets      # 连麦页面
+│       └── signaling/
+│           └── WebRTCHTTPSignaling.ets     # HTTP 信令实现（Demo）
 │
 └── server/                   # 信令服务器
     ├── threaded_server.cpp    # 多线程信令服务器
@@ -423,8 +494,10 @@ webrtc_harmonyos/
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                   WebRTCConnectPage                      │
-│                  (应用层 - 协调管理)                       │
+│                   应用层（接入方实现）                    │
+│  - 用户界面                                                │
+│  - 信令层实现（IWebRTCSignaling）                          │
+│  - 业务逻辑协调                                            │
 └─────────────────────┬───────────────────────────────────┘
                       │
         ┌─────────────┴─────────────┐
@@ -433,27 +506,27 @@ webrtc_harmonyos/
 │ WebRTCPusher   │          │ WebRTCPuller  │
 │  (推流模块)     │          │  (拉流模块)     │
 ├────────────────┤          ├───────────────┤
-│ • 摄像头采集    │          │ • 信令连接     │
-│ • 本地预览      │          │ • SDP协商      │
-│ • 视频编码      │◄────┐    │ • ICE处理      │
-│ • 音频编码      │     │    │ • 远端流渲染   │
-│ • 推送控制      │     │    │ • 拉流控制     │
-└────────────────┘     │    └───────────────┘
-                       │
-                       │
-                ┌──────▼─────────────────┐
-                │  WebRTCConnection      │
-                │  (WebRTC 连接管理)      │
-                │  • PeerConnection      │
-                │  • 轨道管理            │
-                │  • 编解码器            │
-                └────────────────────────┘
-                       │
-                       │
-        ┌──────────────▼──────────────┐
-        │    Native WebRTC Library     │
-        │    (libohrtc.so)             │
-        └──────────────────────────────┘
+│ • 摄像头采集    │          │ • 远端流接收    │
+│ • 本地预览      │          │ • SDP 处理      │
+│ • 音频采集      │          │ • ICE 处理      │
+│ • 轨道管理      │          │ • 远端渲染      │
+│ • 推流控制      │          │ • 拉流控制      │
+└───────┬─────────┘          └────────┬───────┘
+        │                          │
+        └──────────┬───────────────┘
+                   │
+          ┌────────▼─────────────────┐
+          │  WebRTCConnection        │
+          │  (WebRTC 连接管理)        │
+          │  • PeerConnection        │
+          │  • 轨道管理              │
+          │  • 编解码器              │
+          └──────────┬───────────────┘
+                     │
+          ┌──────────▼───────────────┐
+          │  Native WebRTC Library    │
+          │  (libohrtc.so)            │
+          └───────────────────────────┘
 ```
 
 ---
@@ -512,22 +585,6 @@ Pusher 添加本地音视频轨道到连接
     │                              │
 ```
 
-### 3. 模块职责
-
-#### WebRTCPusher（推流模块）
-- 📹 **视频采集** - 通过 `VideoCapture` 采集摄像头画面
-- 🔊 **音频采集** - 通过 `AudioCapturer` 采集麦克风声音
-- 🎬 **本地预览** - 在 XComponent 组件中显示本地画面
-- 📤 **轨道管理** - 将本地音视频轨道添加到 WebRTC 连接
-- 🎛️ **控制功能** - 暂停/恢复视频、静音/取消静音、切换摄像头
-
-#### WebRTCPuller（拉流模块）
-- 🌐 **信令连接** - 连接到信令服务器
-- 🤝 **Peer 管理** - 发现和列出可用的 Peer
-- 📥 **接收流** - 接收远端的音视频流
-- 🖼️ **远端渲染** - 在 XComponent 中显示远端画面
-- 🔀 **流控制** - 暂停/恢复远端视频、静音远端音频
-
 ---
 
 ## 🌐 跨平台互通
@@ -543,7 +600,7 @@ OHRTC SDK 基于标准 WebRTC 协议实现，可与所有支持 WebRTC 的平台
 | **HarmonyOS** | ✅ 完全支持 | 本项目，完整功能 |
 | **Android** | ✅ 完全支持 | Android 5.0+ (API 21+)，使用标准 WebRTC API |
 | **iOS** | ✅ 完全支持 | iOS 12+，使用标准 WebRTC API |
-| **iPadOS** | ✅ 完全支持 | 与iOS相同 |
+
 
 #### 💻 桌面端平台
 
@@ -554,88 +611,7 @@ OHRTC SDK 基于标准 WebRTC 协议实现，可与所有支持 WebRTC 的平台
 | **Safari** | ✅ 完全支持 | Safari 14+ (macOS & iOS) |
 | **Edge** | ✅ 完全支持 | Edge 80+ (基于Chromium) |
 
-#### 🖥️ 其他WebRTC应用
-
-| 应用类型 | 支持情况 | 说明 |
-|---------|---------|------|
-| **React Native** | ✅ 支持 | 使用 react-native-webrtc 库 |
-| **Flutter** | ✅ 支持 | 使用 flutter_webrtc 库 |
-| **Electron** | ✅ 支持 | 内置 Chromium 内核 |
-| **Angular/Vue** | ✅ 支持 | 使用标准 WebRTC.js API |
-
-### 跨平台通信架构
-
-```
-┌─────────────┐
-│ HarmonyOS   │ ←→ HTTP Signaling ←→┌─────────────┐
-│  (OHRTC)    │                        │   Chrome    │
-└─────────────┘                        └─────────────┘
-      ↕                                      ↕
-      └──────────┐                   ┌─────────────┐
-                 │                   │  Firefox    │
-          ┌────▼─────┐              └─────────────┘
-          │  Server  │                      ↕
-          │  (Thread) │              ┌─────────────┐
-          └────▲─────┘              │    Android   │
-               │                   └─────────────┘
-               └──────────┐                   ↕
-                          │            ┌─────────────┐
-                   ┌──────▼─────┐    │    iOS      │
-                   │  Signaling │    └─────────────┘
-                   │    Server  │           ↕
-                   └────────────┘    ┌─────────────┐
-                                     │   iPadOS    │
-                                     └─────────────┘
-```
-
-### 连麦示例
-
-#### 1️⃣ HarmonyOS ↔ Chrome 浏览器
-
-**适用场景：** Web端客服、在线教育、视频面试
-
-**操作步骤：**
-1. Chrome 访问 `http://server-ip:8888/webrtc_client.html`
-2. HarmonyOS 连接服务器并选择 Chrome
-3. 开始双向音视频通话
-
-#### 4️⃣ 多端混合通话
-
-**支持多人多方通话：**
-```
-   Chrome + HarmonyOS + Android + iOS
-```
-
-**适用场景：** 多人视频会议、在线教育群聊、社交群组
-
-### 互通性保证
-
-#### 协议兼容性
-
-| 协议/标准 | 支持情况 |
-|----------|---------|
-| **WebRTC** | ✅ 标准实现 |
-| **SDP Offer/Answer** | ✅ 完全兼容 |
-| **ICE** | ✅ 支持STUN/TURN |
-| **RTP/RTCP** | ✅ 标准协议 |
-| **codecs** | ✅ H.264、VP8、VP9、Opus、AAC |
-
-#### 浏览器兼容性
-
-| 浏览器 | 最低版本 | 备注 |
-|--------|---------|------|
-| Chrome | 80+ | 推荐最新版 |
-| Firefox | 80+ | 支持良好 |
-| Safari | 14+ | 需macOS 11+/iOS 14+ |
-| Edge | 80+ | 基于Chromium |
-
-#### 移动端兼容性
-
-| 平台 | 最低版本 | 测试状态 |
-|------|---------|---------|
-| HarmonyOS | 4.1+ | ✅ 已测试 |
-| Android | 5.0+ (API 21) | ✅ 已测试 |
-| iOS | 12+ | ✅ 已测试 |
+---
 
 ## 🐛 常见问题
 
@@ -669,17 +645,7 @@ OHRTC SDK 基于标准 WebRTC 协议实现，可与所有支持 WebRTC 的平台
 - 检查 transceivers 是否包含 `sender=true` 和 `track=true`
 - 查看 SDP 是否包含 `m=audio` 和 `m=video`
 
-### 4. 跨平台连接问题
-
-**问题**: HarmonyOS 无法与 Android/iOS 建立连接
-
-**解决方案**:
-- 确保使用相同的信令服务器
-- 检查 SDP codec 协商是否成功
-- 确认 ICE 候选交换完成
-- 检查网络 NAT 类型，可能需要配置 TURN 服务器
-
-### 5. 视频卡顿或画质差
+### 4. 视频卡顿或画质差
 
 **问题**: 视频不流畅或画面模糊
 
@@ -722,7 +688,7 @@ const lowQuality = WebRTCSetting.Builder()
 
 - 根据网络状况动态调整视频质量
 - 在网络差时可以降低分辨率或帧率
-- 使用 `pauseLocalVideo()` 暂停视频以节省带宽
+- 使用 `pauseVideo()` 暂停视频以节省带宽
 
 ### CPU 优化
 

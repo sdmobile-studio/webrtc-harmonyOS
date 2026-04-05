@@ -11,8 +11,10 @@ import {
   WebRTCSetting,
   WebRTCConnection,
   WebRTCConnectionState,
-  RTCIceCandidate
+  WebRTCConnectionObserver,
+  RTCIceCandidate,
 } from '@sdnetwork/ohrtc'
+import { WebRTCHTTPSignaling, WebRTCSignalingEvents } from '../signaling/WebRTCHTTPSignaling'
 import hilog from '@ohos.hilog'
 import display from '@ohos.display'
 import { common } from '@kit.AbilityKit'
@@ -23,6 +25,122 @@ const TAG = "WebRTCConnectPage"
 interface PeerInfo {
   id: number
   name: string
+}
+
+interface ICECandidate {
+  candidate: string
+  sdpMid: string
+  sdpMLineIndex: number
+}
+
+interface RemoteTrackEventData {
+  type: string
+  kind?: string
+  candidate?: string
+  sdpMid?: string
+  sdpMLineIndex?: number
+}
+
+/**
+ * 信令事件处理器
+ */
+class SignalingEventHandler implements WebRTCSignalingEvents {
+  private page: WebRTCConnectPage
+
+  constructor(page: WebRTCConnectPage) {
+    this.page = page
+  }
+
+  onSignedIn(): void {
+    hilog.info(0x0000, TAG, "Signed in successfully")
+    this.page.status = 'Connected to server'
+    this.page.updatePeerList()
+    setTimeout(() => {
+      this.page.updatePeerList()
+      hilog.info(0x0000, TAG, 'Peer list refreshed')
+    }, 1000)
+  }
+
+  onPeerConnected(id: number, name: string): void {
+    hilog.info(0x0000, TAG, `Peer connected: ${id} - ${name}`)
+    this.page.updatePeerList()
+  }
+
+  onPeerDisconnected(id: number): void {
+    hilog.info(0x0000, TAG, `Peer disconnected: ${id}`)
+    if (id === this.page.selectedPeerId) {
+      this.page.pullFailed(new WebRTCError(WebRTCError.SIGNALING_PULL_CONNECTION_DROPPED.code, "Target peer disconnected"))
+    }
+    this.page.updatePeerList()
+  }
+
+  onMessageFromPeer = async (peerId: number, message: string): Promise<void> => {
+    hilog.info(0x0000, TAG, `Message from peer ${peerId}: ${message.substring(0, 100)}...`)
+    await this.page.handlePeerMessage(peerId, message)
+  }
+
+  onServerConnectionFailure(): void {
+    hilog.error(0x0000, TAG, "Server connection failed")
+    this.page.pullFailed(new WebRTCError(WebRTCError.SIGNALING_PULL_CONNECTION_DROPPED.code, "Server connection failed"))
+  }
+
+  onDisconnected(): void {
+    hilog.info(0x0000, TAG, "Disconnected from server")
+    this.page.status = 'Disconnected'
+  }
+}
+
+/**
+ * Pusher 连接观察者
+ */
+class PusherConnectionObserver implements WebRTCConnectionObserver {
+  private iceCandidates: Array<ICECandidate>
+
+  constructor(iceCandidates: Array<ICECandidate>) {
+    this.iceCandidates = iceCandidates
+  }
+
+  didGenerateICECandidate(candidate: RTCIceCandidate): void {
+    // Pusher 的 ICE 候选将缓存起来，等连接建立后发送
+    hilog.debug(0x0000, TAG, 'Pusher ICE candidate generated, caching...')
+    this.iceCandidates.push({
+      candidate: candidate.candidate ?? '',
+      sdpMid: candidate.sdpMid ?? '',
+      sdpMLineIndex: candidate.sdpMLineIndex ?? 0
+    })
+  }
+
+  didChangeState(connectionState: WebRTCConnectionState): void {
+    hilog.debug(0x0000, TAG, `Pusher connection state changed: ${connectionState}`)
+  }
+}
+
+/**
+ * Puller 连接观察者
+ */
+class PullerConnectionObserver implements WebRTCConnectionObserver {
+  private page: WebRTCConnectPage
+
+  constructor(page: WebRTCConnectPage) {
+    this.page = page
+  }
+
+  didGenerateICECandidate(candidate: RTCIceCandidate): void {
+    // 通过信令发送 ICE candidate
+    if (this.page.selectedPeerId !== -1) {
+      const candidateMessage = JSON.stringify({
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid,
+        sdpMLineIndex: candidate.sdpMLineIndex
+      })
+      this.page.sendMessageToPeer(this.page.selectedPeerId, candidateMessage)
+      hilog.debug(0x0000, TAG, 'Sent ICE candidate to peer')
+    }
+  }
+
+  didChangeState(connectionState: WebRTCConnectionState): void {
+    hilog.debug(0x0000, TAG, `Puller connection state changed: ${connectionState}`)
+  }
 }
 
 @Entry
@@ -46,11 +164,13 @@ struct WebRTCConnectPage {
 
   private puller?: WebRTCPuller
   private pusher?: WebRTCPusher
+  private signaling?: WebRTCHTTPSignaling
   private mComponentController: WebRTCComponentController = new WebRTCComponentController()
   private previewController: XComponentController = new XComponentController()
   private displayChangeCallback?: () => void
   private atManager = abilityAccessCtrl.createAtManager()
   private appContext: common.Context = getContext(this) as common.Context
+  private pendingICECandidates: Array<ICECandidate> = []
 
   async aboutToAppear(): Promise<void> {
     // Generate a unique client name
@@ -99,10 +219,10 @@ struct WebRTCConnectPage {
     hilog.info(0x0000, TAG, 'cleanupResources: Starting synchronous cleanup...')
 
     // 1. 先断开 peer 连接（防止发送 hangup 时崩溃）
-    if (this.puller && this.selectedPeerId !== -1) {
+    if (this.signaling && this.selectedPeerId !== -1) {
       try {
         // 发送 hangup 消息但不等待
-        this.puller.getSignaling()?.sendHangUp(this.selectedPeerId)
+        this.signaling.sendHangUp(this.selectedPeerId)
         hilog.info(0x0000, TAG, 'cleanupResources: Hangup sent to peer')
       } catch (error) {
         hilog.error(0x0000, TAG, `cleanupResources: Failed to send hangup: ${JSON.stringify(error)}`)
@@ -124,7 +244,20 @@ struct WebRTCConnectPage {
       }
     }
 
-    // 3. 清理 Pusher（不等待异步操作完成）
+    // 3. 清理 Signaling
+    if (this.signaling) {
+      try {
+        this.signaling.destroy().catch((error: BusinessError) => {
+          hilog.error(0x0000, TAG, `cleanupResources: Signaling destroy error: ${JSON.stringify(error)}`)
+        })
+        this.signaling = undefined
+        hilog.info(0x0000, TAG, 'cleanupResources: Signaling destroy initiated')
+      } catch (error) {
+        hilog.error(0x0000, TAG, `cleanupResources: Failed to cleanup signaling: ${JSON.stringify(error)}`)
+      }
+    }
+
+    // 4. 清理 Pusher（不等待异步操作完成）
     if (this.pusher) {
       try {
         // 先停止预览
@@ -145,12 +278,13 @@ struct WebRTCConnectPage {
       }
     }
 
-    // 4. 重置状态标志
+    // 5. 重置状态标志
     this.status = 'Disconnected'
     this.previewStarted = false
     this.permissionGranted = false
     this.peerArray = []
     this.peerList = 'No peers available'
+    this.pendingICECandidates = []
 
     hilog.info(0x0000, TAG, 'cleanupResources: Synchronous cleanup completed')
   }
@@ -177,7 +311,7 @@ struct WebRTCConnectPage {
     this.initPusher()
     this.startPreviewIfPossible()
 
-    // 现在才初始化 Puller（因为需要连麦了）
+    // 初始化 Puller
     this.initPuller()
 
     // 让 Pusher 和 Puller 共享同一个 connection
@@ -187,22 +321,111 @@ struct WebRTCConnectPage {
       hilog.info(0x0000, TAG, 'Pusher and Puller now share the same connection')
 
       // 立即添加本地轨道到共享的 connection
-      // 这样在创建 offer 时就会包含本地轨道
       hilog.info(0x0000, TAG, 'Adding local tracks to shared connection...')
       this.pusher.ensureLocalTracks()
     }
 
+    // 初始化信令
+    this.initSignaling()
+
     const port = parseInt(this.serverPort) || 8888
 
-    const config: WebRTCPullerConfig = {
-      serverUrl: this.serverUrl,
-      serverPort: port,
-      clientName: this.clientName
+    // 创建事件处理器
+    const eventHandler = new SignalingEventHandler(this)
+
+    // 连接信令服务器
+    this.signaling?.connect(this.serverUrl, port, this.clientName, eventHandler)
+
+    this.status = 'Connecting...'
+  }
+
+  /**
+   * 处理来自 peer 的消息
+   */
+  public async handlePeerMessage(peerId: number, message: string): Promise<void> {
+    // 只处理来自目标 peer 的消息
+    if (this.selectedPeerId !== -1 && peerId !== this.selectedPeerId) {
+      hilog.debug(0x0000, TAG, `Ignoring message from non-target peer ${peerId}`)
+      return
     }
 
-    // Start pulling
-    await this.puller?.startPull(config)
-    this.status = 'Connecting...'
+    // 检查是否是 hangup 消息
+    if (message === "BYE") {
+      hilog.info(0x0000, TAG, `Peer ${peerId} hung up`)
+      this.pullFailed(new WebRTCError(WebRTCError.SIGNALING_PULL_CONNECTION_DROPPED.code, "Peer hung up"))
+      return
+    }
+
+    try {
+      hilog.debug(0x0000, TAG, `Parsing message from peer ${peerId}, length: ${message.length}`)
+
+      // 解析 JSON
+      const data: Record<string, Object> = JSON.parse(message)
+      const messageType = data["type"] as string
+      hilog.debug(0x0000, TAG, `Message type: ${messageType}`)
+
+      // 处理 SDP offer
+      if (messageType === "offer") {
+        hilog.debug(0x0000, TAG, "Received SDP offer")
+        if (this.puller && data.sdp) {
+          this.selectedPeerId = peerId
+
+          const sdp: string = data.sdp as string
+          hilog.debug(0x0000, TAG, `Setting remote description with SDP length: ${sdp.length}`)
+
+          // 创建 answer
+          const answer = await this.puller.handleOffer(sdp)
+          if (answer) {
+            hilog.debug(0x0000, TAG, "Sending answer...")
+            const answerMessage = JSON.stringify({ type: "answer", sdp: answer })
+            await this.signaling?.sendMessageToPeer(peerId, answerMessage)
+            hilog.debug(0x0000, TAG, "Answer sent successfully")
+
+            // 发送缓存的 ICE candidates
+            await this.sendPendingICECandidates(peerId)
+          }
+        }
+      }
+      // 处理 SDP answer
+      else if (messageType === "answer") {
+        hilog.debug(0x0000, TAG, "Received SDP answer")
+        if (this.puller && data.sdp) {
+          const sdp: string = data.sdp as string
+          await this.puller.handleAnswer(sdp)
+
+          // 发送缓存的 ICE candidates
+          await this.sendPendingICECandidates(peerId)
+        }
+      }
+      // 处理 ICE candidate
+      else if (data.candidate) {
+        hilog.debug(0x0000, TAG, "Received ICE candidate")
+        if (this.puller) {
+          const candidate: string = data.candidate as string
+          const sdpMid: string = (data.sdpMid ?? "") as string
+          const sdpMLineIndex: number = (data.sdpMLineIndex ?? 0) as number
+          await this.puller.handleICECandidate(candidate, sdpMid, sdpMLineIndex)
+        }
+      }
+    } catch (error) {
+      hilog.error(0x0000, TAG, `Failed to handle peer message: ${error ? error.toString() : 'undefined'}`)
+    }
+  }
+
+  /**
+   * 发送缓存的 ICE candidates
+   */
+  private async sendPendingICECandidates(peerId: number): Promise<void> {
+    for (const ice of this.pendingICECandidates) {
+      const candidateMessage = JSON.stringify({
+        candidate: ice.candidate,
+        sdpMid: ice.sdpMid,
+        sdpMLineIndex: ice.sdpMLineIndex
+      })
+      await this.signaling?.sendMessageToPeer(peerId, candidateMessage)
+      hilog.debug(0x0000, TAG, "Sent pending ICE candidate")
+    }
+    this.pendingICECandidates = []
   }
 
   private async stopConnection(): Promise<void> {
@@ -210,17 +433,26 @@ struct WebRTCConnectPage {
 
     try {
       // 先发送 hangup 消息给远端 peer
-      if (this.puller && this.selectedPeerId !== -1) {
+      if (this.signaling && this.selectedPeerId !== -1) {
         try {
-          const signaling = this.puller.getSignaling()
-          if (signaling) {
-            await signaling.sendHangUp(this.selectedPeerId)
-            hilog.info(0x0000, TAG, 'stopConnection: Hangup sent successfully')
-          }
+          await this.signaling.sendHangUp(this.selectedPeerId)
+          hilog.info(0x0000, TAG, 'stopConnection: Hangup sent successfully')
         } catch (error) {
           hilog.error(0x0000, TAG, `stopConnection: Failed to send hangup: ${JSON.stringify(error)}`)
         }
         this.selectedPeerId = -1
+      }
+
+      // 断开信令连接
+      if (this.signaling) {
+        try {
+          await this.signaling.destroy()
+          this.signaling = undefined
+          hilog.info(0x0000, TAG, 'stopConnection: Signaling stopped successfully')
+        } catch (error) {
+          hilog.error(0x0000, TAG, `stopConnection: Error stopping signaling: ${JSON.stringify(error)}`)
+          this.signaling = undefined
+        }
       }
 
       // 停止拉流
@@ -231,16 +463,14 @@ struct WebRTCConnectPage {
           hilog.info(0x0000, TAG, 'stopConnection: Puller stopped successfully')
         } catch (error) {
           hilog.error(0x0000, TAG, `stopConnection: Error stopping puller: ${JSON.stringify(error)}`)
-          this.puller = undefined // 即使出错也要清除引用
+          this.puller = undefined
         }
       }
-
-      // 注意：不停止 Pusher 和预览，用户可能只想断开远端但保留本地预览
-      // 如果需要完全停止，可以添加单独的"停止预览"按钮
 
       this.status = 'Disconnected'
       this.remoteVideoPaused = false
       this.remoteAudioMuted = false
+      this.pendingICECandidates = []
 
       hilog.info(0x0000, TAG, 'stopConnection: Completed, local preview preserved')
     } catch (error) {
@@ -250,7 +480,6 @@ struct WebRTCConnectPage {
 
   /**
    * 退出并清理所有资源
-   * 用户点击退出按钮时调用，确保资源被正确释放后再退出页面
    */
   private async exitAndCleanup(): Promise<void> {
     hilog.info(0x0000, TAG, 'exitAndCleanup: Starting exit process...')
@@ -279,58 +508,64 @@ struct WebRTCConnectPage {
 
   /**
    * 完全停止所有功能（包括预览）
-   * 用于手动停止或页面切换时的清理
    */
   private async stopAll(): Promise<void> {
     hilog.info(0x0000, TAG, 'stopAll: Starting full cleanup...')
 
     try {
       // 1. 先断开 peer 连接
-      if (this.puller && this.selectedPeerId !== -1) {
+      if (this.signaling && this.selectedPeerId !== -1) {
         try {
-          const signaling = this.puller.getSignaling()
-          if (signaling) {
-            await signaling.sendHangUp(this.selectedPeerId)
-            hilog.info(0x0000, TAG, 'stopAll: Hangup sent successfully')
-          }
+          await this.signaling.sendHangUp(this.selectedPeerId)
+          hilog.info(0x0000, TAG, 'stopAll: Hangup sent successfully')
         } catch (error) {
           hilog.error(0x0000, TAG, `stopAll: Failed to send hangup: ${JSON.stringify(error)}`)
         }
         this.selectedPeerId = -1
       }
 
-      // 2. 停止拉流
+      // 2. 停止信令
+      if (this.signaling) {
+        try {
+          await this.signaling.destroy()
+          this.signaling = undefined
+          hilog.info(0x0000, TAG, 'stopAll: Signaling destroyed successfully')
+        } catch (error) {
+          hilog.error(0x0000, TAG, `stopAll: Error destroying signaling: ${JSON.stringify(error)}`)
+          this.signaling = undefined
+        }
+      }
+
+      // 3. 停止拉流
       if (this.puller) {
         try {
-          await this.puller.destroy() // 使用 destroy 而不是 stopPull，确保完整清理
+          await this.puller.destroy()
           this.puller = undefined
           hilog.info(0x0000, TAG, 'stopAll: Puller destroyed successfully')
         } catch (error) {
           hilog.error(0x0000, TAG, `stopAll: Error destroying puller: ${JSON.stringify(error)}`)
-          this.puller = undefined // 即使出错也要清除引用
+          this.puller = undefined
         }
       }
 
-      // 3. 停止推流和预览
+      // 4. 停止推流和预览
       if (this.pusher) {
         try {
-          // 先停止预览
           if (this.pusher.isPreviewStarted()) {
             await this.pusher.stopPreview()
             hilog.info(0x0000, TAG, 'stopAll: Preview stopped')
           }
 
-          // 清理所有资源
           await this.pusher.cleanup()
           this.pusher = undefined
           hilog.info(0x0000, TAG, 'stopAll: Pusher cleaned up successfully')
         } catch (error) {
           hilog.error(0x0000, TAG, `stopAll: Error cleaning up pusher: ${JSON.stringify(error)}`)
-          this.pusher = undefined // 即使出错也要清除引用
+          this.pusher = undefined
         }
       }
 
-      // 4. 重置所有状态
+      // 5. 重置所有状态
       this.status = 'Disconnected'
       this.previewStarted = false
       this.localVideoEnabled = true
@@ -338,6 +573,7 @@ struct WebRTCConnectPage {
       this.remoteVideoPaused = false
       this.remoteAudioMuted = false
       this.useEarphone = false
+      this.pendingICECandidates = []
 
       hilog.info(0x0000, TAG, 'stopAll: Full cleanup completed')
     } catch (error) {
@@ -345,22 +581,22 @@ struct WebRTCConnectPage {
     }
   }
 
-  private updatePeerList(): void {
+  public updatePeerList(): void {
     hilog.info(0x0000, TAG, '=== updatePeerList called ===')
 
-    if (!this.puller) {
-      hilog.error(0x0000, TAG, 'puller is null!')
+    if (!this.signaling) {
+      hilog.error(0x0000, TAG, 'signaling is null!')
       return
     }
 
     hilog.info(0x0000, TAG, 'Calling getPeers...')
-    const peersFromPuller = this.puller.getPeers()
+    const peersFromSignaling = this.signaling.getPeers()
 
-    hilog.info(0x0000, TAG, `Got ${peersFromPuller.size} peers from puller`)
+    hilog.info(0x0000, TAG, `Got ${peersFromSignaling.size} peers from signaling`)
 
     // 打印原始peer数据
     let peerCount = 0
-    peersFromPuller.forEach((name, id) => {
+    peersFromSignaling.forEach((name, id) => {
       hilog.info(0x0000, TAG, `  原始peer ${peerCount}: id=${id}, name=${name}`)
       peerCount++
     })
@@ -369,7 +605,7 @@ struct WebRTCConnectPage {
     const peerArray: Array<PeerInfo> = []
     const peerEntries: string[] = []
 
-    peersFromPuller.forEach((name, id) => {
+    peersFromSignaling.forEach((name, id) => {
       const peerInfo: PeerInfo = { id: id, name: name }
       peerArray.push(peerInfo)
       peerEntries.push(`${id}: ${name}`)
@@ -401,6 +637,11 @@ struct WebRTCConnectPage {
       return
     }
 
+    if (!this.signaling) {
+      hilog.error(0x0000, TAG, 'Cannot select peer: Signaling not initialized')
+      return
+    }
+
     this.selectedPeerId = peerId
     hilog.info(0x0000, TAG, `========== Selecting peer ${peerId} ==========`)
 
@@ -411,20 +652,27 @@ struct WebRTCConnectPage {
     // 等待一小段时间确保轨道已添加
     await new Promise<void>(resolve => setTimeout(resolve, 200))
 
-    // 选择peer（会触发createOffer）
+    // 创建 offer（主动发起连接）
     hilog.info(0x0000, TAG, 'Creating offer and connecting to peer...')
-    await this.puller.selectPeer(peerId)
+    const offer = await this.puller.createOffer()
+    if (offer) {
+      const offerMessage = JSON.stringify({ type: "offer", sdp: offer })
+      await this.signaling.sendMessageToPeer(peerId, offerMessage)
+      hilog.info(0x0000, TAG, `Offer sent to peer ${peerId}`)
+    }
 
     this.status = `Connected to peer ${peerId}`
     hilog.info(0x0000, TAG, `========== Peer ${peerId} selected successfully ==========`)
   }
 
   private async disconnectFromPeer(): Promise<void> {
-    if (!this.puller) {
+    if (!this.signaling) {
       return
     }
 
-    await this.puller.selectPeer(-1)
+    if (this.selectedPeerId !== -1) {
+      await this.signaling.sendHangUp(this.selectedPeerId)
+    }
     this.selectedPeerId = -1
     this.status = 'Connected to server, no peer selected'
     hilog.info(0x0000, TAG, 'Disconnected from peer')
@@ -452,7 +700,6 @@ struct WebRTCConnectPage {
 
   /**
    * 初始化 Pusher（本地预览和推流）
-   * 应该在获取权限后立即创建，不依赖 Puller
    */
   private initPusher(): void {
     if (!this.permissionGranted || this.pusher) {
@@ -462,16 +709,11 @@ struct WebRTCConnectPage {
 
     hilog.info(0x0000, TAG, 'Creating WebRTCPusher for local preview...')
 
+    // 创建 Pusher 连接观察者
+    const pusherObserver = new PusherConnectionObserver(this.pendingICECandidates)
+
     // 创建独立的 connection 用于 Pusher
-    const connection = new WebRTCConnection({
-      didGenerateICECandidate: (candidate: RTCIceCandidate): void => {
-        // Pusher 的 ICE 候选将通过 Puller 发送
-        hilog.debug(0x0000, TAG, 'Pusher ICE candidate generated')
-      },
-      didChangeState: (connectionState: WebRTCConnectionState): void => {
-        hilog.debug(0x0000, TAG, `Pusher connection state changed: ${connectionState}`)
-      }
-    })
+    const connection = new WebRTCConnection(pusherObserver)
 
     const setting: WebRTCSetting = WebRTCSetting.Builder().build()
     this.pusher = new WebRTCPusher(connection, setting)
@@ -480,7 +722,6 @@ struct WebRTCConnectPage {
 
   /**
    * 初始化 Puller（拉取远端流）
-   * 只在需要连麦时才创建
    */
   private initPuller(): void {
     if (this.puller) {
@@ -491,25 +732,20 @@ struct WebRTCConnectPage {
     hilog.info(0x0000, TAG, 'Creating WebRTCPuller for remote stream...')
     this.puller = new WebRTCPuller(this.mComponentController)
 
-    this.puller.on(WebRTCPullEvent.Start, async () => {
-      this.status = 'Connected to server'
-      hilog.info(0x0000, TAG, 'Connected to server')
-      this.updatePeerList()
-      setTimeout(() => {
-        this.updatePeerList()
-        hilog.info(0x0000, TAG, 'Peer list refreshed')
-      }, 1000)
-    })
-
-    this.puller.on(WebRTCPullEvent.PeerListUpdated, () => {
-      this.updatePeerList()
-      hilog.info(0x0000, TAG, 'Peer list updated')
-    })
-
-    this.puller.on(WebRTCPullEvent.Disconnected, () => {
-      this.status = 'Disconnected'
-      this.selectedPeerId = -1
-      hilog.info(0x0000, TAG, 'Disconnected')
+    // 监听 Puller 事件
+    this.puller.on(WebRTCPullEvent.RemoteTrackReceived, (data: RemoteTrackEventData) => {
+      if (data.type === 'ice-candidate') {
+        // 发送 ICE candidate 给远端
+        if (this.selectedPeerId !== -1) {
+          const candidateMessage = JSON.stringify({
+            candidate: data.candidate,
+            sdpMid: data.sdpMid,
+            sdpMLineIndex: data.sdpMLineIndex
+          })
+          this.signaling?.sendMessageToPeer(this.selectedPeerId, candidateMessage)
+          hilog.debug(0x0000, TAG, 'Sent ICE candidate to peer')
+        }
+      }
     })
 
     this.puller.on(WebRTCPullEvent.Failed, (error: WebRTCError) => {
@@ -517,7 +753,42 @@ struct WebRTCConnectPage {
       hilog.error(0x0000, TAG, `Pull failed: ${JSON.stringify(error)}`)
     })
 
+    // 初始化 Puller
+    this.puller.initialize({})
+
     hilog.info(0x0000, TAG, 'WebRTCPuller created successfully')
+  }
+
+  /**
+   * 发送消息给 peer
+   */
+  public async sendMessageToPeer(peerId: number, message: string): Promise<boolean> {
+    if (this.signaling) {
+      return await this.signaling.sendMessageToPeer(peerId, message)
+    }
+    return false
+  }
+
+  /**
+   * 初始化信令
+   */
+  private initSignaling(): void {
+    if (this.signaling) {
+      hilog.info(0x0000, TAG, 'Signaling already exists')
+      return
+    }
+
+    hilog.info(0x0000, TAG, 'Creating WebRTCHTTPSignaling...')
+    this.signaling = new WebRTCHTTPSignaling()
+    hilog.info(0x0000, TAG, 'WebRTCHTTPSignaling created successfully')
+  }
+
+  /**
+   * 拉流失败处理
+   */
+  public pullFailed(error: WebRTCError): void {
+    this.status = `Failed: ${error.message}`
+    hilog.error(0x0000, TAG, `Pull failed: ${JSON.stringify(error)}`)
   }
 
   private startPreviewIfPossible(): void {
@@ -602,14 +873,12 @@ struct WebRTCConnectPage {
               this.startConnection()
             })
 
-          // Disconnect: 只断开拉流，保留本地预览
           Button('Disconnect from Server')
-            .enabled(this.puller !== undefined)
+            .enabled(this.signaling !== undefined)
             .onClick(() => {
               this.stopConnection()
             })
 
-          // Exit and Cleanup: 完全退出并清理所有资源
           Button('Exit')
             .backgroundColor(Color.Red)
             .onClick(() => {
@@ -634,8 +903,8 @@ struct WebRTCConnectPage {
           Text(`Peers数量: ${this.peerArray.length}`)
             .fontSize(14)
 
-          if (this.puller) {
-            Text(`My Peer ID: ${this.puller.getMyPeerId()}`)
+          if (this.signaling) {
+            Text(`My Peer ID: ${this.signaling.getMyPeerId()}`)
               .fontSize(14)
           }
 
@@ -725,7 +994,7 @@ struct WebRTCConnectPage {
               })
           }
           .padding(16)
-          .backgroundColor('#E8F5E9') // 浅绿色背景表示Pusher
+          .backgroundColor('#E8F5E9')
           .borderRadius(8)
           .width('100%')
         }
@@ -780,13 +1049,13 @@ struct WebRTCConnectPage {
             }
           }
           .padding(16)
-          .backgroundColor('#E3F2FD') // 浅蓝色背景表示Puller
+          .backgroundColor('#E3F2FD')
           .borderRadius(8)
           .width('100%')
         }
 
         // ==================== Peer 列表 ====================
-        if (this.puller && this.puller.getState() !== WebRTCPullState.Stop) {
+        if (this.signaling && this.signaling.isConnected()) {
           Column({ space: 8 }) {
             Text('Available Peers:')
               .fontSize(18)
