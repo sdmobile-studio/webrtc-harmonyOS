@@ -45,9 +45,9 @@
 
 ### 环境要求
 
-- **DevEco Studio**: 4.1.0 及以上版本
+- **DevEco Studio**: 5.0.0 及以上版本
 - **HarmonyOS API**: 11 及以上
-- **设备**: HarmonyOS 4.1 及以上系统的真机或模拟器
+- **设备**: HarmonyOS 5.0 及以上系统的真机或模拟器
 - **浏览器**: Chrome 80+ / Firefox 80+ / Safari 14+
 - **操作系统**: macOS / Linux / Windows
 
