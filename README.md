@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![HarmonyOS](https://img.shields.io/badge/HarmonyOS-4.1.0%2B-orange.svg)](https://developer.harmonyos.com/)
 [![Status](https://img.shields.io/badge/status-trial%20version-orange.svg)](https://sdnetwork.com)
-[**中文文档**](README.md) 
+[**中文文档**](README.md)
 
 ## ⚠️ 重要声明
 
@@ -45,9 +45,9 @@
 
 ### 环境要求
 
-- **DevEco Studio**: 5.0.0 及以上版本
+- **DevEco Studio**: 4.1.0 及以上版本
 - **HarmonyOS API**: 11 及以上
-- **设备**: HarmonyOS 5.0 及以上系统的真机或模拟器
+- **设备**: HarmonyOS 4.1 及以上系统的真机或模拟器
 - **浏览器**: Chrome 80+ / Firefox 80+ / Safari 14+
 - **操作系统**: macOS / Linux / Windows
 
@@ -121,8 +121,8 @@ cd webrtc_harmonyos
 
 5. **开始连麦**
    - 连接成功后：
-     - 上方显示远端（浏览器）画面
-     - 下方显示本地（鸿蒙）预览
+      - 上方显示远端（浏览器）画面
+      - 下方显示本地（鸿蒙）预览
 
 #### 控制功能
 
@@ -141,6 +141,18 @@ cd webrtc_harmonyos
 
 ---
 
+## 📸 效果展示
+
+### PC 浏览器端
+
+<img src="images/pc.jpg" width="600" alt="PC Web连麦截图" />
+
+### 手机端
+
+<img src="images/mobile.jpg" width="300" alt="手机连麦截图" />
+
+---
+
 ## 📦 API 文档
 
 ### WebRTCPusher
@@ -153,10 +165,10 @@ import { WebRTCPusher } from '@sdnetwork/ohrtc'
 // 创建 Pusher
 const connection = new WebRTCConnection({...})
 const setting = WebRTCSetting.Builder()
-  .setWidth(1280)
-  .setHeight(720)
-  .setFps(30)
-  .build()
+   .setWidth(1280)
+   .setHeight(720)
+   .setFps(30)
+   .build()
 
 const pusher = new WebRTCPusher(connection, setting)
 
@@ -240,27 +252,27 @@ await puller.destroy()
 ```typescript
 // 监听 Puller 事件
 puller.on(WebRTCPullEvent.Start, () => {
-  console.log('Connected to server')
+   console.log('Connected to server')
 })
 
 puller.on(WebRTCPullEvent.RemoteTrackReceived, (data) => {
-  if (data.type === 'ice-candidate') {
-    // 收到本地生成的 ICE candidate，需要通过信令发送
-    const message = JSON.stringify({
-      candidate: data.candidate,
-      sdpMid: data.sdpMid,
-      sdpMLineIndex: data.sdpMLineIndex
-    })
-    signaling.sendMessageToPeer(peerId, message)
-  }
+   if (data.type === 'ice-candidate') {
+      // 收到本地生成的 ICE candidate，需要通过信令发送
+      const message = JSON.stringify({
+         candidate: data.candidate,
+         sdpMid: data.sdpMid,
+         sdpMLineIndex: data.sdpMLineIndex
+      })
+      signaling.sendMessageToPeer(peerId, message)
+   }
 })
 
 puller.on(WebRTCPullEvent.Disconnected, () => {
-  console.log('Disconnected from server')
+   console.log('Disconnected from server')
 })
 
 puller.on(WebRTCPullEvent.Failed, (error: WebRTCError) => {
-  console.error('Connection failed:', error.message)
+   console.error('Connection failed:', error.message)
 })
 ```
 
@@ -278,41 +290,41 @@ OHRTC SDK 不包含信令实现，需要接入方自己实现信令层。
 import { IWebRTCSignaling, ISignalingEvents } from '@sdnetwork/ohrtc'
 
 class MySignaling implements IWebRTCSignaling {
-  connect(serverUrl: string, port: number, clientName: string, events: ISignalingEvents): void {
-    // 连接到信令服务器
-    // 连接成功后调用 events.onSignedIn()
-    // 收到 peer 消息后调用 events.onMessageFromPeer(peerId, message)
-  }
+   connect(serverUrl: string, port: number, clientName: string, events: ISignalingEvents): void {
+      // 连接到信令服务器
+      // 连接成功后调用 events.onSignedIn()
+      // 收到 peer 消息后调用 events.onMessageFromPeer(peerId, message)
+   }
 
-  sendMessageToPeer(peerId: number, message: string): Promise<boolean> {
-    // 发送 SDP offer/answer 或 ICE candidate 给指定 peer
-    return Promise.resolve(true)
-  }
+   sendMessageToPeer(peerId: number, message: string): Promise<boolean> {
+      // 发送 SDP offer/answer 或 ICE candidate 给指定 peer
+      return Promise.resolve(true)
+   }
 
-  sendHangUp(peerId: number): Promise<boolean> {
-    return this.sendMessageToPeer(peerId, "BYE")
-  }
+   sendHangUp(peerId: number): Promise<boolean> {
+      return this.sendMessageToPeer(peerId, "BYE")
+   }
 
-  getPeers(): Map<number, string> {
-    // 返回当前在线的 peer 列表
-    return new Map()
-  }
+   getPeers(): Map<number, string> {
+      // 返回当前在线的 peer 列表
+      return new Map()
+   }
 
-  getMyPeerId(): number {
-    return this.myPeerId
-  }
+   getMyPeerId(): number {
+      return this.myPeerId
+   }
 
-  isConnected(): boolean {
-    return true
-  }
+   isConnected(): boolean {
+      return true
+   }
 
-  disconnect(): void {
-    // 断开连接
-  }
+   disconnect(): void {
+      // 断开连接
+   }
 
-  destroy(): Promise<void> {
-    return Promise.resolve()
-  }
+   destroy(): Promise<void> {
+      return Promise.resolve()
+   }
 }
 ```
 
@@ -321,28 +333,28 @@ class MySignaling implements IWebRTCSignaling {
 ```typescript
 // 监听信令消息
 signaling.on('message', async (peerId: number, message: string) => {
-  const data = JSON.parse(message)
+   const data = JSON.parse(message)
 
-  // 处理 offer
-  if (data.type === 'offer') {
-    const sdpAnswer = await puller.handleOffer(data.sdp)
-    if (sdpAnswer) {
-      const answerMessage = JSON.stringify({ type: 'answer', sdp: sdpAnswer })
-      await signaling.sendMessageToPeer(peerId, answerMessage)
-    }
-  }
-  // 处理 answer
-  else if (data.type === 'answer') {
-    await puller.handleAnswer(data.sdp)
-  }
-  // 处理 ICE candidate
-  else if (data.candidate) {
-    await puller.handleICECandidate(
-      data.candidate,
-      data.sdpMid,
-      data.sdpMLineIndex
-    )
-  }
+   // 处理 offer
+   if (data.type === 'offer') {
+      const sdpAnswer = await puller.handleOffer(data.sdp)
+      if (sdpAnswer) {
+         const answerMessage = JSON.stringify({ type: 'answer', sdp: sdpAnswer })
+         await signaling.sendMessageToPeer(peerId, answerMessage)
+      }
+   }
+   // 处理 answer
+   else if (data.type === 'answer') {
+      await puller.handleAnswer(data.sdp)
+   }
+   // 处理 ICE candidate
+   else if (data.candidate) {
+      await puller.handleICECandidate(
+         data.candidate,
+         data.sdpMid,
+         data.sdpMLineIndex
+      )
+   }
 })
 ```
 
@@ -352,8 +364,8 @@ signaling.on('message', async (peerId: number, message: string) => {
 // 选择 peer 时创建 offer
 const sdpOffer = await puller.createOffer()
 if (sdpOffer) {
-  const offerMessage = JSON.stringify({ type: 'offer', sdp: sdpOffer })
-  await signaling.sendMessageToPeer(peerId, offerMessage)
+   const offerMessage = JSON.stringify({ type: 'offer', sdp: sdpOffer })
+   await signaling.sendMessageToPeer(peerId, offerMessage)
 }
 ```
 
@@ -365,17 +377,17 @@ if (sdpOffer) {
 
 ```typescript
 const setting = WebRTCSetting.Builder()
-  .setWidth(1280)           // 视频宽度
-  .setHeight(720)           // 视频高度
-  .setFps(30)               // 帧率
-  .build()
+   .setWidth(1280)           // 视频宽度
+   .setHeight(720)           // 视频高度
+   .setFps(30)               // 帧率
+   .build()
 ```
 
 ### WebRTCPullerConfig
 
 ```typescript
 const config: WebRTCPullerConfig = {
-  setting: setting          // WebRTC 设置（可选）
+   setting: setting          // WebRTC 设置（可选）
 }
 ```
 
@@ -392,10 +404,10 @@ import { WebRTCSetting } from '@sdnetwork/ohrtc'
 
 // 创建自定义配置
 const setting = WebRTCSetting.Builder()
-  .setWidth(1920)           // 视频宽度
-  .setHeight(1080)          // 视频高度
-  .setFps(30)               // 帧率（每秒帧数）
-  .build()
+   .setWidth(1920)           // 视频宽度
+   .setHeight(1080)          // 视频高度
+   .setFps(30)               // 帧率（每秒帧数）
+   .build()
 
 // 应用到 Pusher
 const pusher = new WebRTCPusher(connection, setting)
@@ -418,17 +430,17 @@ const pusher = new WebRTCPusher(connection, setting)
 ```typescript
 // 竖屏模式
 const portrait = WebRTCSetting.Builder()
-  .setWidth(720)
-  .setHeight(1280)   // 高度 > 宽度
-  .setFps(30)
-  .build()
+   .setWidth(720)
+   .setHeight(1280)   // 高度 > 宽度
+   .setFps(30)
+   .build()
 
 // 横屏模式
 const landscape = WebRTCSetting.Builder()
-  .setWidth(1920)      // 宽度 > 高度
-  .setHeight(1080)
-  .setFps(30)
-  .build()
+   .setWidth(1920)      // 宽度 > 高度
+   .setHeight(1080)
+   .setFps(30)
+   .build()
 ```
 
 SDK 会根据设备方向自动调整采集方向，确保远端看到的画面方向正确。
@@ -445,8 +457,8 @@ display.on("change", this.displayChangeCallback)
 
 // 屏幕旋转时更新采集方向
 displayChangeCallback = () => {
-  const rotation = display.getDefaultDisplaySync().rotation
-  this.pusher?.displayRotationChanged(rotation)
+   const rotation = display.getDefaultDisplaySync().rotation
+   this.pusher?.displayRotationChanged(rotation)
 }
 ```
 
@@ -664,24 +676,24 @@ OHRTC SDK 基于标准 WebRTC 协议实现，可与所有支持 WebRTC 的平台
 ```typescript
 // 高质量（推荐用于 WiFi）
 const highQuality = WebRTCSetting.Builder()
-  .setWidth(1920)
-  .setHeight(1080)
-  .setFps(30)
-  .build()
+   .setWidth(1920)
+   .setHeight(1080)
+   .setFps(30)
+   .build()
 
 // 中等质量（推荐用于 4G）
 const mediumQuality = WebRTCSetting.Builder()
-  .setWidth(1280)
-  .setHeight(720)
-  .setFps(30)
-  .build()
+   .setWidth(1280)
+   .setHeight(720)
+   .setFps(30)
+   .build()
 
 // 低质量（推荐用于弱网）
 const lowQuality = WebRTCSetting.Builder()
-  .setWidth(640)
-  .setHeight(480)
-  .setFps(15)
-  .build()
+   .setWidth(640)
+   .setHeight(480)
+   .setFps(15)
+   .build()
 ```
 
 ### 带宽优化
